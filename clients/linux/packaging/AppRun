@@ -5,6 +5,9 @@
 #                                      none is running, then the client
 #   Freefall.AppImage brain [flags]    run only the brain (loopback)
 #   Freefall.AppImage client [flags]   run only the client
+#   Freefall.AppImage ui [flags]       the floating companion (FREEFALL_UI=1 builds)
+#   Freefall.AppImage mcp [flags]      Freefall's MCP server, for Claude Code,
+#                                      Codex or Cursor (stdio)
 #
 # Client flags: freefall-linux --help. Dry-run is the default mode; full
 # screen is the default capture, --private NAME binds one app instead.
@@ -55,6 +58,20 @@ need_pipewire() {
 case "${1:-}" in
   brain) shift; brain "$@" ;;
   client) shift; need_pipewire; exec "$CLIENT" "$@" ;;
+  mcp) shift; exec "$PY" -I -c 'import sys; from freefall.cli import main; sys.argv[0] = "freefall"; sys.exit(main())' mcp "$@" ;;
+  # The floating companion (built with FREEFALL_UI=1). It starts and owns
+  # its brain through FREEFALL_BRAIN_CMD, on a port of its own.
+  ui)
+    shift
+    need_pipewire
+    if [ ! -x "$HERE/usr/bin/freefall-ui" ]; then
+      echo "error: this AppImage has no companion window (build it with FREEFALL_UI=1)" >&2
+      exit 1
+    fi
+    unset FREEFALL_OWNER_TOKEN FREEFALL_OWNER_BRAIN
+    export FREEFALL_BRAIN_CMD="$HERE/AppRun brain"
+    exec "$HERE/usr/bin/freefall-ui" "$@"
+    ;;
 esac
 
 need_pipewire

@@ -265,9 +265,11 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
         t,
     };
     let hooks = freefall_client_core::runner::RunHooks {
+        confirm: None,
         target: freefall_client_core::runner::FAKE_TARGET,
         consent: None,
         owner_token: None,
+        microphone: None,
         user_events: Box::new(move || {
             polls += 1;
             if polls == 2 { vec![esc(1.0), esc(1.3)] } else { vec![] }
@@ -344,7 +346,9 @@ fn the_brain_this_launch_started_proves_its_owner_token_before_any_frame() {
     ])
     .unwrap();
     let hooks = |token: Option<String>| RunHooks {
+        confirm: None,
         owner_token: token,
+        microphone: None,
         ..RunHooks::fake()
     };
     let mut out = Vec::new();

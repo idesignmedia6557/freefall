@@ -213,6 +213,16 @@ def test_recoverable_table_and_prompts():
     for platform in ("windows", "linux"):
         assert system_prompt(platform=platform, app_client=True) == system_prompt(platform=platform)
     assert system_prompt(platform="macos", app_client=True, guide=True) == system_prompt(platform="macos", guide=True)
+    # A Linux client that opens apps itself (capability `open`) gets the
+    # command instead of the app search; others and Guide keep the prompt.
+    linux = system_prompt(platform="linux", app_client=True, open_cmd=True)
+    assert 'open "Name"' in linux and "Never press win to search for an app" in linux
+    assert "Press win (the Super key) to open the app search" not in linux
+    assert system_prompt(platform="linux", open_cmd=True) == system_prompt(platform="linux")
+    assert system_prompt(platform="windows", app_client=True, open_cmd=True) == system_prompt(platform="windows")
+    assert system_prompt(platform="linux", app_client=True, open_cmd=True, guide=True) == system_prompt(
+        platform="linux", guide=True
+    )
 
 
 async def run_tasks(ws, s, texts, via="user"):

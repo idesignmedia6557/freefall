@@ -81,6 +81,19 @@ pub trait Input {
     fn let_go(&mut self) -> Result<Vec<String>, String> {
         self.release_all()
     }
+    /// `open "name"`: start an installed app, or open a link or folder, the
+    /// way the user's launcher would (no input events). Returns
+    /// `observed.via`. The session asks only in drive mode, or in background
+    /// mode for the bound app. Clients without a launcher keep this default.
+    fn open(&mut self, _name: &str) -> Result<&'static str, String> {
+        Err("bad_command: this client cannot open apps or folders yet".into())
+    }
+
+    /// `open` works here: session.create then names the capability `open`,
+    /// and the brain offers the model `open "Name"` (on Linux).
+    fn can_open(&self) -> bool {
+        false
+    }
 }
 
 /// Every OS seam a client needs, boxed so the session is OS-neutral.

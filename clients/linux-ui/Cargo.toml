@@ -1,0 +1,33 @@
+# Freefall's floating companion for Linux: the drop, its status pill with the
+# microphone wave, the speech bubble, the chat panel and Settings, on a
+# Wayland overlay layer (gtk4-layer-shell). The engine is the Linux client's.
+#
+# Its own workspace, so GTK and its bindings stay out of the clients'
+# workspace and lock file (the CLI builds and its checks are unchanged).
+# Needs GTK 4.12+ and gtk4-layer-shell 1.x on the system.
+[package]
+name = "freefall-linux-ui"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "freefall-ui"
+path = "src/main.rs"
+
+[dependencies]
+freefall-client-core = { path = "../core" }
+freefall-linux = { path = "../linux", features = ["pipewire"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
+gtk4-layer-shell = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

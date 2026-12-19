@@ -99,6 +99,14 @@ impl Input for ElementsOnly {
             Mode::DryRun | Mode::Guide => Err("bad_command: this mode posts nothing".into()),
         }
     }
+    /// Background mode opens the bound app only (the session checks the name).
+    fn can_open(&self) -> bool {
+        true
+    }
+
+    fn open(&mut self, name: &str) -> Result<&'static str, String> {
+        crate::launch::open(name)
+    }
 }
 
 #[cfg(test)]

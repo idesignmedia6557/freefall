@@ -32,6 +32,8 @@ pub mod ax;
 pub mod display;
 pub mod input;
 pub mod keysyms;
+pub mod launch;
+pub mod mic;
 pub mod monitor;
 pub mod pixels;
 pub mod portal;
@@ -45,6 +47,8 @@ pub mod atspi_dbus;
 pub mod portal_dbus;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 pub mod pw;
+#[cfg(target_os = "linux")]
+pub mod wlinput;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
@@ -67,10 +71,13 @@ pub const CLIENT_NAME: &str = concat!(
 
 /// Shown before the first frame: what is shared, with whom, and how to stop.
 pub fn disclosure(a: &Args) -> String {
-    let what = match &a.private {
+    let mut what = match &a.private {
         Some(name) => format!("only the windows of {name} (Private mode)"),
         None => "your full screen (display 1)".into(),
     };
+    if a.live {
+        what.push_str(" and your microphone (Live mode)");
+    }
     format!(
         "Freefall is sharing {what} with the brain at {} until this run ends. \
          Press Esc twice to stop everything (on Wayland: the stop shortcut you confirm).",
@@ -151,12 +158,14 @@ pub fn run_real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
     let real = real_backends(a.mode, a.private.as_deref())?;
     let monitor = require_monitor(a.mode, real.monitor).map_err(|why| with_cause(why, real.monitor_error))?;
     let hooks = RunHooks {
+        confirm: None,
         // Unused without --private (full screen binds nothing).
         target: real.target.unwrap_or(FAKE_TARGET),
         user_events: user_monitor(monitor),
         // What is shared, printed once the user said yes.
         consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
         owner_token: None,
+        microphone: Some(Box::new(mic::open)),
     };
     runner::run_with_output(CLIENT_NAME, a, real.backends, hooks, output)
 }
@@ -192,10 +201,11 @@ pub fn main() -> i32 {
         }
     };
     let print = |line: String| println!("{line}");
-    // A run without --text only checks the connection: it builds no screen
-    // backend at all (on Wayland that would open the screen-share dialog and
-    // a PipeWire stream), so the fake ones stand in and no frame is sent.
-    let result = if a.fake || a.text.is_none() {
+    // A run without --text (or --live) only checks the connection: it builds
+    // no screen backend at all (on Wayland that would open the screen-share
+    // dialog and a PipeWire stream), so the fake ones stand in and no frame
+    // is sent.
+    let result = if a.fake || (a.text.is_none() && !a.live) {
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
         runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake(), print)
     } else {
@@ -303,14 +313,24 @@ mod linux {
                     })?),
                     _ => None,
                 };
-                let mut session = portal_dbus::Portal::connect()?.start(target.is_some(), mode == Mode::Drive)?;
+                // Drive mode: the RemoteDesktop portal where the desktop has
+                // one (GNOME, KDE), else the virtual pointer and keyboard
+                // protocols (Hyprland, Sway).
+                let portal = portal_dbus::Portal::connect()?;
+                let remote = mode == Mode::Drive && portal.has_remote_desktop();
+                let virtual_input = if mode == Mode::Drive && !remote {
+                    Some(wlinput::VirtualInput::connect()?)
+                } else {
+                    None
+                };
+                let mut session = portal.start(target.is_some(), remote)?;
                 let frames = frame_source(session.fd.take().ok_or("no PipeWire remote")?, &session.stream)?;
                 let session = std::rc::Rc::new(session);
                 let capture = portal_dbus::PortalCapture::new(session.clone(), frames, target);
-                let input: Box<dyn Input> = if mode == Mode::Drive {
-                    Box::new(portal_dbus::RemoteInput::new(session))
-                } else {
-                    Box::new(input::ElementsOnly)
+                let input: Box<dyn Input> = match (remote, virtual_input) {
+                    (true, _) => Box::new(portal_dbus::RemoteInput::new(session)),
+                    (false, Some(v)) => Box::new(v),
+                    (false, None) => Box::new(input::ElementsOnly),
                 };
                 // No bound stop shortcut means no monitor: acting modes are refused.
                 let (monitor, monitor_error) = match portal_dbus::start_shortcut_monitor(tx) {
