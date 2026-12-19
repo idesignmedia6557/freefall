@@ -204,6 +204,51 @@ pub fn open(app: &Rc<App>) {
     }
     root.append(&ask);
 
+    // ---- permission: ask before steps, or not
+    let perm = card("Permission");
+    let perm_row = gtk::Box::new(Orientation::Horizontal, 2);
+    perm_row.add_css_class("segments");
+    perm_row.set_homogeneous(true);
+    let auto_btn = gtk::Button::with_label("Auto permit");
+    let manual_btn = gtk::Button::with_label("Manual");
+    for b in [&auto_btn, &manual_btn] {
+        b.add_css_class("segment");
+        perm_row.append(b);
+    }
+    perm.append(&perm_row);
+    let perm_caption = label("", "caption");
+    perm.append(&perm_caption);
+    let allow_all = Rc::new(Cell::new(s.allow_all));
+    let paint_perm = {
+        let (auto_btn, manual_btn, perm_caption, allow_all) = (
+            auto_btn.clone(),
+            manual_btn.clone(),
+            perm_caption.clone(),
+            allow_all.clone(),
+        );
+        move || {
+            let on = allow_all.get();
+            auto_btn.set_css_classes(if on { &["segment", "on"] } else { &["segment"] });
+            manual_btn.set_css_classes(if on { &["segment"] } else { &["segment", "on"] });
+            perm_caption.set_text(if on {
+                "Freefall types, presses Enter and sends without asking first. The chat lists each step it \
+                 allowed itself. Stop on the bubble still ends everything at once."
+            } else {
+                "Before typing that presses Enter, or sending anything, Freefall asks \"Allow this step?\" \
+                 in the bubble and waits for you."
+            });
+        }
+    };
+    paint_perm();
+    for (b, on) in [(&auto_btn, true), (&manual_btn, false)] {
+        let (allow_all, paint_perm) = (allow_all.clone(), paint_perm.clone());
+        b.connect_clicked(move |_| {
+            allow_all.set(on);
+            paint_perm();
+        });
+    }
+    root.append(&perm);
+
     // ---- keys
     let keys_card = card("API keys");
     let grid = gtk::Grid::new();
@@ -511,6 +556,7 @@ pub fn open(app: &Rc<App>) {
             new.mode = mode.borrow().clone();
             new.app = app_entry.text().trim().to_string();
             new.drive_allowed = allow.is_active();
+            new.allow_all = allow_all.get();
             new.planner = match (provider_drop.selected() as usize)
                 .checked_sub(1)
                 .and_then(|i| PROVIDERS.get(i))

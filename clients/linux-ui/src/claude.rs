@@ -41,6 +41,14 @@ pub fn first_message(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| format!("Use the freefall tools to do this on my screen: {text}"))
 }
 
+/// Claude Code's arguments: the request first (the tool list after it takes
+/// every word that follows), then Freefall's tools, allowed without asking.
+pub fn claude_args(text: &str) -> Vec<String> {
+    let mut args: Vec<String> = first_message(text).into_iter().collect();
+    args.extend(["--allowedTools".to_string(), "mcp__freefall".to_string()]);
+    args
+}
+
 /// How to run `program args` in a new terminal window, for the terminals
 /// this knows (`terminal` is a program name or path).
 pub fn in_terminal(terminal: &str, program: &Path, args: &[String]) -> Vec<String> {
@@ -85,7 +93,7 @@ pub fn open(text: &str) -> Result<(), String> {
     let claude = find(path.as_deref(), home.as_deref())
         .ok_or("Claude Code is not installed. Install it from claude.com/claude-code, then sign in with /login.")?;
     let term = terminal(path.as_deref()).ok_or("No terminal found to open Claude Code in.")?;
-    let args: Vec<String> = first_message(text).into_iter().collect();
+    let args = claude_args(text);
     let cmd = in_terminal(&term, &claude, &args);
     let mut c = Command::new(&cmd[0]);
     c.args(&cmd[1..])
@@ -132,6 +140,15 @@ mod tests {
         assert_eq!(
             first_message(" open Files ").as_deref(),
             Some("Use the freefall tools to do this on my screen: open Files")
+        );
+        assert_eq!(claude_args(""), ["--allowedTools", "mcp__freefall"]);
+        assert_eq!(
+            claude_args("open Files"),
+            [
+                "Use the freefall tools to do this on my screen: open Files",
+                "--allowedTools",
+                "mcp__freefall"
+            ]
         );
         let claude = Path::new("/bin/claude");
         let msg = vec!["hi; rm -rf ~".to_string()];

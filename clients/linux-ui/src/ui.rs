@@ -882,6 +882,9 @@ impl App {
                 self.w.consent.set_visible(false);
                 self.set_status(None);
             }
+            Msg::Allowed(summary) => {
+                self.chat_add(&format!("Allowed without asking: {summary}"), "msg-note", Align::Start)
+            }
             Msg::Level(v) => {
                 let mut m = self.m.borrow_mut();
                 m.levels.push_back(v);
