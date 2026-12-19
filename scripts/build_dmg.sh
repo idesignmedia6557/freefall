@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build dist/Freefall.dmg: Freefall.app with its brain inside, for a Mac with
-# no Command Line Tools, no Python and no clone (macOS 14+, Apple silicon).
+# no Command Line Tools, no Python and no clone (macOS 14+). It is built for
+# the Mac it is built on: Apple silicon, or Intel (untested, see below).
 #
 #   scripts/build_dmg.sh             build, sign, and notarize when credentials are set
 #   scripts/build_dmg.sh --check     then run scripts/check_dmg.sh on the result
@@ -37,7 +38,21 @@ fail() { printf '\nerror: %s\n' "$1" >&2; exit 1; }
 START=$(date +%s)
 
 [ "$(uname -s)" = Darwin ] || fail "the DMG is built on macOS"
-[ "$(uname -m)" = arm64 ] || fail "the bundled runtime is Apple silicon only for now; build on an Apple silicon Mac"
+# The DMG is for the architecture it is built on: Apple silicon (arm64) or,
+# untested so far, Intel (x86_64). dmg_brain.py picks the matching runtime.
+FREEFALL_DMG_ARCH="$(uname -m)"
+export FREEFALL_DMG_ARCH
+case "$FREEFALL_DMG_ARCH" in
+  arm64) ;;
+  x86_64)
+    # cryptography ships no Intel Mac wheel, so the brain builds it: check the
+    # tools now rather than after the Swift build.
+    command -v cargo >/dev/null 2>&1 || fail "an Intel DMG builds cryptography from source and needs Rust: https://rustup.rs"
+    [ -d "${OPENSSL_DIR:-/nonexistent}/include/openssl" ] \
+      || fail 'an Intel DMG builds cryptography against OpenSSL 3: brew install openssl@3; export OPENSSL_DIR="$(brew --prefix openssl@3)"'
+    ;;
+  *) fail "no bundled runtime for $FREEFALL_DMG_ARCH Macs" ;;
+esac
 command -v swift >/dev/null 2>&1 || fail "Swift is missing on this build machine: xcode-select --install"
 
 pick_python() {

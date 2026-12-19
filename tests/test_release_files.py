@@ -34,6 +34,11 @@ RELEASE = [
 ]
 
 
+def test_an_intel_dmg_may_be_released(tmp_path):
+    dist = make(tmp_path / "dist", RELEASE + ["Freefall-macOS-intel.dmg"])
+    assert release_files.problems(dist) == []
+
+
 def test_the_expected_release_passes(tmp_path, capsys):
     dist = make(tmp_path / "dist", RELEASE + ["freefall.rb"])
     assert release_files.problems(dist) == []

@@ -41,6 +41,21 @@ START=$(date +%s)
 MACOS_MAJOR=$(sw_vers -productVersion | cut -d. -f1)
 [ "$MACOS_MAJOR" -ge 14 ] || fail "Freefall needs macOS 14 or newer (this Mac has $(sw_vers -productVersion))."
 
+# Intel Macs (experimental, untested): cryptography ships no Intel Mac wheel,
+# so pip builds it, which needs Rust and OpenSSL 3 (macOS itself has LibreSSL).
+# A shell under Rosetta on Apple silicon (proc_translated 1) is not an Intel Mac.
+if [ "$(uname -m)" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" != 1 ]; then
+  echo "note: Intel Mac support is experimental and has not been tested on a real Intel Mac."
+  command -v cargo >/dev/null 2>&1 \
+    || fail "On an Intel Mac the brain builds the cryptography package, which needs Rust: install it from https://rustup.rs, then run this again."
+  if [ -z "${OPENSSL_DIR:-}" ] && command -v brew >/dev/null 2>&1; then
+    OPENSSL_DIR="$(brew --prefix openssl@3 2>/dev/null || true)"
+  fi
+  [ -d "${OPENSSL_DIR:-/nonexistent}/include/openssl" ] \
+    || fail "On an Intel Mac the brain builds the cryptography package, which needs OpenSSL 3: brew install openssl@3, then run this again."
+  export OPENSSL_DIR
+fi
+
 # ---------------------------------------------------------------- Python brain
 step "Python brain (.venv)"
 VENV="$ROOT/.venv"

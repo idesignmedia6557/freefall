@@ -2,6 +2,8 @@
 # a DRAFT release with them, SHA256SUMS, an SBOM and build provenance
 # attestations. Never publishes: a maintainer reads the draft and publishes it.
 #   Freefall-macOS.dmg              scripts/build_dmg.sh, checked by scripts/check_dmg.sh
+#   Freefall-macOS-intel.dmg        the same on an Intel runner (experimental: untested on a
+#                                   real Intel Mac, and a failure here never blocks the release)
 #   Freefall-linux-x86_64.AppImage  clients/linux/packaging/build-appimage.sh
 #   Freefall-windows-x64.msi        clients/windows/packaging/build-msi.ps1 (bundles the
 #                                   pinned python.org embeddable Python, signed by the PSF)
@@ -50,10 +52,24 @@ jobs:
           fi
 
   dmg:
-    name: dmg
+    name: dmg (${{ matrix.arch }})
     needs: version
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+            dmg: Freefall-macOS.dmg
+            artifact: release-dmg
+          # Intel Macs: cryptography is built from source here (Rust and
+          # Homebrew's OpenSSL 3, linked statically), see scripts/dmg_brain.py.
+          - arch: x86_64
+            runner: macos-15-intel
+            dmg: Freefall-macOS-intel.dmg
+            artifact: release-dmg-intel
     # The signing and notary secrets live in this environment only (Settings,
     # Environments, release), so no other job or workflow can read them.
     environment: release
@@ -91,6 +107,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
+      - name: Rust and OpenSSL 3 to build cryptography (Intel only)
+        if: matrix.arch == 'x86_64'
+        run: |
+          [ "$(uname -m)" = x86_64 ] || { echo "::error::the Intel job is not on an Intel runner"; exit 1; }
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+          brew install openssl@3
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
       - name: Is the DMG build in this tree?
         id: has
         run: |
@@ -149,12 +173,12 @@ jobs:
         if: steps.has.outputs.dmg == 'true'
         run: |
           mkdir -p out
-          cp dist/Freefall.dmg out/Freefall-macOS.dmg
+          cp dist/Freefall.dmg "out/${{ matrix.dmg }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: steps.has.outputs.dmg == 'true'
         with:
-          name: release-dmg
-          path: out/Freefall-macOS.dmg
+          name: ${{ matrix.artifact }}
+          path: out/${{ matrix.dmg }}
           if-no-files-found: error
           retention-days: 7
       - name: Remove the keychain and key
@@ -247,7 +271,13 @@ jobs:
   release:
     name: draft-release
     needs: [version, dmg, appimage, msi]
-    if: ${{ !cancelled() && !failure() }}
+    # The dmg matrix fails when its experimental Intel leg fails; that alone
+    # must not hold the release back. The Apple silicon DMG is required by the
+    # "Apple silicon DMG is here" step below instead.
+    if: >-
+      ${{ !cancelled() && needs.version.result == 'success'
+      && needs.appimage.result != 'failure' && needs.msi.result != 'failure'
+      && needs.dmg.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -265,6 +295,15 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+      - name: Apple silicon DMG is here (the Intel one may be missing)
+        run: |
+          if [ -x scripts/build_dmg.sh ] && [ ! -f dist/Freefall-macOS.dmg ]; then
+            echo "::error::the Apple silicon DMG was not built; not releasing"
+            exit 1
+          fi
+          if [ -x scripts/build_dmg.sh ] && [ ! -f dist/Freefall-macOS-intel.dmg ]; then
+            echo "::warning::no Intel DMG in this release (its experimental build failed)"
+          fi
       - name: Homebrew cask with this version and the DMG's SHA-256 (when the cask is in the tree)
         env:
           TAG: ${{ github.ref_name }}

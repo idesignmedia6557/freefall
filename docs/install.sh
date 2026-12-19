@@ -3,7 +3,8 @@
 #
 #   curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
 #
-# macOS 14+: downloads Freefall-macOS.dmg from the latest release of
+# macOS 14+: downloads Freefall-macOS.dmg (Apple silicon) or
+# Freefall-macOS-intel.dmg (Intel, experimental) from the latest release of
 # https://github.com/walidboulanouar/freefall, checks it against SHA256SUMS from the same release, copies
 # Freefall.app to /Applications (or ~/Applications when /Applications is not
 # writable), clears the download quarantine flag on that app only, and opens it.
@@ -22,6 +23,7 @@ set -eu
 
 REPO='walidboulanouar/freefall'
 DMG_NAME=Freefall-macOS.dmg
+DMG_INTEL_NAME=Freefall-macOS-intel.dmg
 APPIMAGE_NAME=Freefall-linux-x86_64.AppImage
 MSI_NAME=Freefall-windows-x64.msi
 SUMS_NAME=SHA256SUMS
@@ -98,6 +100,13 @@ install_macos() {
   major=${ver%%.*}
   [ "$major" -ge 14 ] 2>/dev/null || fail "Freefall needs macOS 14 or newer (this Mac has $ver)."
   command -v hdiutil >/dev/null 2>&1 || fail "hdiutil not found"
+  # sysctl.proc_translated is 1 in a shell under Rosetta on Apple silicon:
+  # that Mac gets the Apple silicon build even though uname -m says x86_64.
+  arch=${FREEFALL_ARCH:-$(uname -m)}
+  if [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" != 1 ]; then
+    DMG_NAME=$DMG_INTEL_NAME
+    say "Intel Mac: installing the experimental Intel build ($DMG_NAME)"
+  fi
 
   if [ -n "${FREEFALL_INSTALL_DIR:-}" ]; then
     DEST=$FREEFALL_INSTALL_DIR
