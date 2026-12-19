@@ -569,7 +569,8 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger("command failed or denied")
+                why = error.split("\n")[0][:160] if error else "refused by the safety check"
+                self.killswitch.trigger(f"command failed or denied: {cmd.raw[:80]} ({why})")
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:

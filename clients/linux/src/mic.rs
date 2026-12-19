@@ -16,9 +16,20 @@ pub fn recorders() -> [(&'static str, Vec<String>); 2] {
     [
         (
             "pw-record",
-            ["--raw", "--rate", &rate, "--channels", "1", "--format", "s16", "--latency", "20ms", "-"]
-                .map(String::from)
-                .to_vec(),
+            [
+                "--raw",
+                "--rate",
+                &rate,
+                "--channels",
+                "1",
+                "--format",
+                "s16",
+                "--latency",
+                "20ms",
+                "-",
+            ]
+            .map(String::from)
+            .to_vec(),
         ),
         (
             "parecord",

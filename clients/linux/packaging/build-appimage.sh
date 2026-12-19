@@ -55,11 +55,20 @@ export RUSTFLAGS="--remap-path-prefix=$HOME=/build-home --remap-path-prefix=$CAR
 export CARGO_TARGET_DIR="$OUT/target"
 # shellcheck disable=SC2086
 cargo build --locked --release --manifest-path "$ROOT/clients/Cargo.toml" -p freefall-linux $FEATURES
+# FREEFALL_UI=1: also the floating companion (clients/linux-ui, its own
+# workspace; needs GTK 4.12+ and gtk4-layer-shell, which the AppImage does
+# not bundle: the desktop provides them).
+if [ "${FREEFALL_UI:-}" = 1 ]; then
+  cargo build --release --manifest-path "$ROOT/clients/linux-ui/Cargo.toml"
+fi
 
 echo "2/6 AppDir"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin"
 install -m 0755 "$CARGO_TARGET_DIR/release/freefall-linux" "$APPDIR/usr/bin/freefall-linux"
+if [ "${FREEFALL_UI:-}" = 1 ]; then
+  install -m 0755 "$CARGO_TARGET_DIR/release/freefall-ui" "$APPDIR/usr/bin/freefall-ui"
+fi
 install -m 0755 "$ROOT/clients/linux/packaging/AppRun" "$APPDIR/AppRun"
 install -m 0644 "$ROOT/clients/linux/packaging/freefall.desktop" "$APPDIR/freefall.desktop"
 install -m 0644 "$ROOT/clients/linux/packaging/freefall.svg" "$APPDIR/freefall.svg"

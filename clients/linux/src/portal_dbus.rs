@@ -39,8 +39,10 @@ pub struct Portal {
 
 /// A portal method call itself (not the user's answer) must not hang.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a Response may take: the user may be looking at a picker.
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a Response may take: the user may be looking at a picker, so
+/// it is generous (giving up while the picker is open leaves the portal with
+/// a choice this client no longer waits for).
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(600);
 
 impl Portal {
     pub fn connect() -> Result<Portal, String> {
@@ -50,6 +52,20 @@ impl Portal {
             .build()
             .map_err(e)?;
         Ok(Portal { conn, tokens: 0 })
+    }
+
+    /// The desktop's portal offers RemoteDesktop (keyboard and pointer for
+    /// drive mode). Hyprland's and wlroots' portals do not.
+    pub fn has_remote_desktop(&self) -> bool {
+        self.conn
+            .call_method(
+                Some(DESTINATION),
+                OBJECT,
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &("org.freedesktop.portal.RemoteDesktop", "version"),
+            )
+            .is_ok()
     }
 
     fn token(&mut self) -> String {
@@ -147,25 +163,49 @@ impl Portal {
             o.insert("types", Value::from(portal::DEVICE_KEYBOARD | portal::DEVICE_POINTER));
             self.request(RD, "SelectDevices", &token, &(&handle, o))?;
         }
+        // The overlay app reuses the screen picked before (a restore token,
+        // full screen only), so the picker shows once, not on every request.
+        let restore = !private && !remote && restore_wanted();
         let token = self.token();
         let mut o = Options::new();
         o.insert("handle_token", Value::from(token.as_str()));
         o.insert("types", Value::from(portal::source_type(private)));
         o.insert("multiple", Value::from(false));
         o.insert("cursor_mode", Value::from(portal::CURSOR_EMBEDDED));
-        if self.request(SC, "SelectSources", &token, &(&handle, o)).is_err() {
-            // Some backends do not offer an embedded cursor: ask without it.
-            let token = self.token();
-            let mut o = Options::new();
-            o.insert("handle_token", Value::from(token.as_str()));
-            o.insert("types", Value::from(portal::source_type(private)));
-            o.insert("multiple", Value::from(false));
-            self.request(SC, "SelectSources", &token, &(&handle, o))?;
+        if restore {
+            o.insert("persist_mode", Value::from(PERSIST_UNTIL_REVOKED));
+            if let Some(saved) = restore_token_path().and_then(|p| std::fs::read_to_string(p).ok()) {
+                o.insert("restore_token", Value::from(saved.trim().to_string()));
+            }
+        }
+        match self.request(SC, "SelectSources", &token, &(&handle, o)) {
+            Ok(_) => {}
+            // The user's own answer (cancel) or a picker left open: asking
+            // again would only fail with "Sources already selected".
+            Err(err) if !backend_refused(&err) => return Err(err),
+            Err(_) => {
+                // Some backends do not offer an embedded cursor: ask without it.
+                let token = self.token();
+                let mut o = Options::new();
+                o.insert("handle_token", Value::from(token.as_str()));
+                o.insert("types", Value::from(portal::source_type(private)));
+                o.insert("multiple", Value::from(false));
+                match self.request(SC, "SelectSources", &token, &(&handle, o)) {
+                    // The first request did record the choice after all.
+                    Err(err) if err.contains("already selected") => {}
+                    r => {
+                        r?;
+                    }
+                }
+            }
         }
         let token = self.token();
         let mut o = Options::new();
         o.insert("handle_token", Value::from(token.as_str()));
         let results = self.request(if remote { RD } else { SC }, "Start", &token, &(&handle, "", o))?;
+        if restore {
+            save_restore_token(results.get("restore_token").map(|v| &**v));
+        }
         let streams = results.get("streams").map(|v| parse_streams(v)).unwrap_or_default();
         let stream = streams.into_iter().next().ok_or("the portal started no stream")?;
         if private && stream.source_type.is_some_and(|t| t != portal::SOURCE_WINDOW) {
@@ -190,6 +230,58 @@ impl Portal {
             stream,
             fd: Some(fd),
         })
+    }
+}
+
+/// The backend turned the request down (an option it does not take), as
+/// opposed to the user cancelling or the picker timing out.
+fn backend_refused(err: &str) -> bool {
+    !err.contains("cancelled") && !err.contains("did not answer") && !err.contains("went away")
+}
+
+/// The portal's persist mode 2: keep the choice until the user revokes it.
+const PERSIST_UNTIL_REVOKED: u32 = 2;
+
+/// Set by the overlay app (`FREEFALL_PORTAL_RESTORE=1`); the terminal client
+/// asks every run, as before.
+fn restore_wanted() -> bool {
+    std::env::var("FREEFALL_PORTAL_RESTORE").is_ok_and(|v| v == "1")
+}
+
+/// `~/.freefall/portal-restore-token`.
+fn restore_token_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        std::path::PathBuf::from(home)
+            .join(".freefall")
+            .join("portal-restore-token"),
+    )
+}
+
+/// Keep the token the portal handed back (a new one each start), readable by
+/// this user only.
+fn save_restore_token(v: Option<&Value>) {
+    let v = match v {
+        Some(Value::Value(inner)) => &**inner,
+        Some(v) => v,
+        None => return,
+    };
+    let (Value::Str(token), Some(path)) = (v, restore_token_path()) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)
+    {
+        let _ = f.write_all(token.as_str().as_bytes());
     }
 }
 
@@ -465,6 +557,14 @@ impl Input for RemoteInput {
             }
         }
         Ok("hid-events")
+    }
+
+    fn can_open(&self) -> bool {
+        true
+    }
+
+    fn open(&mut self, name: &str) -> Result<&'static str, String> {
+        crate::launch::open(name)
     }
 }
 

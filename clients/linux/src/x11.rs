@@ -677,6 +677,14 @@ impl Input for XTestInput {
         "xtest"
     }
 
+    fn can_open(&self) -> bool {
+        true
+    }
+
+    fn open(&mut self, name: &str) -> Result<&'static str, String> {
+        crate::launch::open(name)
+    }
+
     fn post(
         &mut self,
         events: &[PlannedEvent],

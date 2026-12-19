@@ -29,6 +29,11 @@ x11rb = { version = "=0.13.2", default-features = false, features = ["composite"
 # AT-SPI and the xdg-desktop-portal over D-Bus, pure Rust, blocking API.
 zbus = { version = "=5.13.2", default-features = false, features = ["blocking-api", "async-io"] }
 pipewire = { version = "=0.9.2", optional = true }
+# Drive-mode pointer on Wayland compositors without the RemoteDesktop portal
+# (Hyprland, Sway): zwlr_virtual_pointer_v1 and xdg-output, pure Rust.
+wayland-client = "=0.31.15"
+wayland-protocols = { version = "=0.32.13", features = ["client", "unstable"] }
+wayland-protocols-wlr = { version = "=0.3.12", features = ["client"] }
 serde.workspace = true
 
 [dev-dependencies]

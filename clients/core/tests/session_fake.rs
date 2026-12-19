@@ -1,6 +1,8 @@
 //! A whole client session against a scripted brain in memory, with the fake
 //! OS backends. Nothing on this machine is captured or touched.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use freefall_client_core::backend::{AxAction, Input};
@@ -10,6 +12,7 @@ use freefall_client_core::plan::PlannedEvent;
 use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
 use freefall_client_core::protocol::*;
 use freefall_client_core::safety::{ConfirmPolicy, Decision, UserEvent, UserEventKind};
+use freefall_client_core::session::ConfirmAsk;
 use freefall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
 use freefall_client_core::{Client, ClientConfig};
 use serde_json::{Value, json};
@@ -206,6 +209,62 @@ fn confirmations_are_denied_and_queries_never_read_other_apps() {
         json!({"query_id": "q1", "app": null, "elements": []})
     );
     assert!(h.ax_reads.borrow().is_empty());
+}
+
+/// A confirmation asker for tests: what was shown, and the answer to give.
+#[derive(Default)]
+struct Asker {
+    shown: Rc<RefCell<Vec<String>>>,
+    withdrawn: Rc<RefCell<usize>>,
+    answer: Rc<RefCell<Option<bool>>>,
+}
+
+impl ConfirmAsk for Asker {
+    fn ask(&mut self, summary: &str) {
+        self.shown.borrow_mut().push(summary.to_string());
+    }
+    fn answer(&mut self) -> Option<bool> {
+        self.answer.borrow_mut().take()
+    }
+    fn withdraw(&mut self) {
+        *self.withdrawn.borrow_mut() += 1;
+    }
+}
+
+#[test]
+fn a_client_that_asks_keeps_talking_and_sends_the_users_answer() {
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    let asker = Asker::default();
+    let (shown, withdrawn, answer) = (asker.shown.clone(), asker.withdrawn.clone(), asker.answer.clone());
+    c.set_confirm_ask(Box::new(asker));
+    let ask = |brain: &mut Brain, id: &str, countdown: f64| {
+        brain.say(
+            "confirm.request",
+            json!({"confirm_id": id, "summary": "type \"x\" and press Return", "countdown_s": countdown}),
+        )
+    };
+    ask(&mut brain, "k1", 60.0);
+    c.pump(T).unwrap();
+    assert_eq!(shown.borrow().as_slice(), ["type \"x\" and press Return"]);
+    // No answer yet: the session goes on and replies nothing.
+    c.pump(Duration::from_millis(20)).unwrap();
+    assert!(brain.idle(), "no reply before the user answers");
+    *answer.borrow_mut() = Some(true);
+    c.pump(Duration::from_millis(20)).unwrap();
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k1", "approved": true})
+    );
+    // Unanswered within its countdown: a no, and the question goes away.
+    ask(&mut brain, "k2", 2.0);
+    c.pump(T).unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    c.pump(Duration::from_millis(20)).unwrap();
+    assert_eq!(
+        brain.expect("confirm.reply"),
+        json!({"confirm_id": "k2", "approved": false})
+    );
+    assert_eq!(*withdrawn.borrow(), 1);
 }
 
 #[test]

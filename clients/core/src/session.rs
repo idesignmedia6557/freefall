@@ -5,7 +5,7 @@
 //! capture unless the user picks Private mode, confirmations denied by a
 //! client without UI, Esc twice stops everything.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -85,7 +85,22 @@ fn another_freefall(error: String) -> String {
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
-const KEEP_FRAMES: usize = 16;
+/// Asks the user about the brain's confirmations without blocking: the
+/// session keeps talking to the brain (its pings, frames, a stop) and polls
+/// for the answer. A client with none answers by its [`ConfirmPolicy`].
+pub trait ConfirmAsk {
+    /// Show the question (the brain's summary of the step).
+    fn ask(&mut self, summary: &str);
+    /// The user's answer, once given: true approves.
+    fn answer(&mut self) -> Option<bool>;
+    /// The question is over unanswered (its time ran out, a stop, a newer one).
+    fn withdraw(&mut self);
+}
+
+/// Frame mappings kept for commands that name the frame the model saw: two
+/// minutes at one frame a second, since a model on a full screenshot can
+/// take longer than a few seconds to answer. A mapping is a few numbers.
+const KEEP_FRAMES: usize = 120;
 const KEEP_TABLES: usize = 8;
 
 const POINTER_REFUSAL_HINT: &str =
@@ -146,11 +161,17 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    confirm_ask: Option<Box<dyn ConfirmAsk>>,
+    /// The confirmation shown to the user: its id and when it counts as no.
+    pending_confirm: Option<(String, Instant)>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
+    /// The command line behind each result, by command id (local only: a
+    /// window shows what each step was).
+    pub lines: HashMap<String, String>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
 }
@@ -178,10 +199,13 @@ impl<T: Transport> Client<T> {
             finished: Vec::new(),
             stopped: false,
             monitor: None,
+            confirm_ask: None,
+            pending_confirm: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
+            lines: HashMap::new(),
             refusals: Vec::new(),
         }
     }
@@ -217,6 +241,10 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        // Opening apps is posted input: the modes that post input only.
+        if self.b.input.can_open() && matches!(self.cfg.mode, Mode::Drive | Mode::Background) {
+            capabilities.push(OPEN_CAPABILITY.to_string());
         }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -419,8 +447,14 @@ impl<T: Transport> Client<T> {
     /// Receive and handle at most one message, and carry on after a `wait`
     /// that is over. Returns early when a `wait` ends before `timeout`.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
+        self.poll_confirm()?;
         let left = |t: Instant| t.saturating_duration_since(Instant::now());
         let timeout = self.wake.map_or(timeout, |t| timeout.min(left(t)));
+        // A question is up: look for the answer often.
+        let timeout = match self.pending_confirm {
+            Some(_) => timeout.min(Duration::from_millis(100)),
+            None => timeout,
+        };
         let text = match self.t.recv(timeout)? {
             // Only when nothing has arrived: a stop already sent comes first.
             None => return self.run_queue().map(|_| None),
@@ -453,15 +487,28 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
-                self.log.push(format!("confirm {:?}: {}", approved, r.summary));
-                self.send(
-                    ev::CONFIRM_REPLY,
-                    &ConfirmReply {
-                        confirm_id: r.confirm_id.clone(),
-                        approved,
-                    },
-                )?;
+                if !self.stopped
+                    && let Some(ask) = self.confirm_ask.as_mut()
+                {
+                    // One question at a time: a newer one replaces it.
+                    if let Some((old, _)) = self.pending_confirm.take() {
+                        ask.withdraw();
+                        self.reply_confirm(&old, false, "replaced")?;
+                    }
+                    if let Some(ask) = self.confirm_ask.as_mut() {
+                        ask.ask(&r.summary);
+                    }
+                    let wait = if r.countdown_s.is_finite() {
+                        r.countdown_s.clamp(2.0, 300.0) - 1.0
+                    } else {
+                        30.0
+                    };
+                    self.pending_confirm = Some((r.confirm_id.clone(), Instant::now() + Duration::from_secs_f64(wait)));
+                    self.log.push(format!("confirm asked: {}", r.summary));
+                } else {
+                    let approved = !self.stopped && self.cfg.confirm == ConfirmPolicy::Approve;
+                    self.reply_confirm(&r.confirm_id, approved, &r.summary)?;
+                }
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
@@ -514,6 +561,7 @@ impl<T: Transport> Client<T> {
                 self.wake = None;
             }
             let result = self.execute(&c);
+            self.lines.insert(c.cmd_id.clone(), c.line.clone());
             self.finished.push(result);
             self.queue.pop_front();
         }
@@ -637,8 +685,46 @@ impl<T: Transport> Client<T> {
 
     /// The OS user-input monitor, polled between brain messages and before
     /// every command.
+    /// Send the user's answer to a shown confirmation once there is one, or
+    /// no when its time ran out or the session stopped.
+    fn poll_confirm(&mut self) -> Result<(), String> {
+        let Some((id, deadline)) = self.pending_confirm.clone() else {
+            return Ok(());
+        };
+        let Some(ask) = self.confirm_ask.as_mut() else {
+            return Ok(());
+        };
+        let approved = if self.stopped || Instant::now() >= deadline {
+            ask.withdraw();
+            false
+        } else {
+            match ask.answer() {
+                Some(yes) => yes,
+                None => return Ok(()),
+            }
+        };
+        self.pending_confirm = None;
+        self.reply_confirm(&id, approved, "answered")
+    }
+
+    fn reply_confirm(&mut self, id: &str, approved: bool, why: &str) -> Result<(), String> {
+        self.log.push(format!("confirm {approved:?}: {why}"));
+        self.send(
+            ev::CONFIRM_REPLY,
+            &ConfirmReply {
+                confirm_id: id.to_string(),
+                approved,
+            },
+        )
+    }
+
     pub fn set_user_monitor(&mut self, monitor: UserMonitor) {
         self.monitor = Some(monitor);
+    }
+
+    /// Ask the user about each confirmation instead of the fixed policy.
+    pub fn set_confirm_ask(&mut self, ask: Box<dyn ConfirmAsk>) {
+        self.confirm_ask = Some(ask);
     }
 
     /// Feed everything the user did since the last poll to the session.
@@ -660,19 +746,24 @@ impl<T: Transport> Client<T> {
     }
 
     /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; drive and
+    /// background hand it to the client's launcher (`Input::open`), which
+    /// says so when it has none.
+    fn open(&mut self, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
         if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
             && app(name) != app(target)
         {
             return Err("off_target_app".into());
         }
-        if self.cfg.mode == Mode::DryRun {
-            return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
+        match self.cfg.mode {
+            Mode::DryRun => Ok(json!({ "via": "dry-run", "planned": ["open"] })),
+            Mode::Drive | Mode::Background => {
+                let via = self.b.input.open(name)?;
+                Ok(json!({ "via": via }))
+            }
+            Mode::Guide => Err("bad_command: guide mode points the way; it does not open apps".into()),
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
