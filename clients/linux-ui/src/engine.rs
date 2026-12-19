@@ -315,3 +315,20 @@ mod tests {
         assert!(rx.try_iter().any(|m| matches!(m, Msg::Level(_))));
     }
 }
+
+#[cfg(test)]
+mod auto_permit_tests {
+    use super::*;
+
+    #[test]
+    fn auto_permit_says_yes_and_tells_the_chat() {
+        let (tx, rx) = channel();
+        let mut a = AllowAll { tx };
+        a.ask("type \"hello\" and press Return");
+        assert_eq!(a.answer(), Some(true));
+        match rx.try_recv() {
+            Ok(Msg::Allowed(s)) => assert_eq!(s, "type \"hello\" and press Return"),
+            _ => panic!("expected Msg::Allowed"),
+        }
+    }
+}

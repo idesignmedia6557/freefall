@@ -236,6 +236,39 @@ impl ConfirmAsk for Asker {
     }
 }
 
+/// Settings > Auto permit: a hook that says yes at once.
+struct AlwaysYes(Rc<RefCell<Vec<String>>>);
+
+impl ConfirmAsk for AlwaysYes {
+    fn ask(&mut self, summary: &str) {
+        self.0.borrow_mut().push(summary.to_string());
+    }
+    fn answer(&mut self) -> Option<bool> {
+        Some(true)
+    }
+    fn withdraw(&mut self) {}
+}
+
+#[test]
+fn an_always_yes_hook_approves_each_step_without_waiting() {
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    let noted = Rc::new(RefCell::new(Vec::new()));
+    c.set_confirm_ask(Box::new(AlwaysYes(noted.clone())));
+    for id in ["k1", "k2"] {
+        brain.say(
+            "confirm.request",
+            json!({"confirm_id": id, "summary": "press Return", "countdown_s": 60.0}),
+        );
+        c.pump(T).unwrap();
+        c.pump(Duration::from_millis(20)).unwrap();
+        assert_eq!(
+            brain.expect("confirm.reply"),
+            json!({"confirm_id": id, "approved": true})
+        );
+    }
+    assert_eq!(noted.borrow().as_slice(), ["press Return", "press Return"]);
+}
+
 #[test]
 fn a_client_that_asks_keeps_talking_and_sends_the_users_answer() {
     let (mut c, mut brain, _h) = session(Mode::DryRun, false);
