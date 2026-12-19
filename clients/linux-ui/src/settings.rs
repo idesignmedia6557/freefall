@@ -52,11 +52,13 @@ pub fn plans_only(s: &Settings) -> bool {
 }
 
 /// The keys Settings offers: environment name and what it is called.
-pub const KEYS: [(&str, &str); 4] = [
+pub const KEYS: [(&str, &str); 6] = [
     ("GEMINI_API_KEY", "Gemini (Live mode)"),
     ("OPENROUTER_API_KEY", "OpenRouter"),
     ("OPENAI_API_KEY", "OpenAI"),
     ("ANTHROPIC_API_KEY", "Anthropic"),
+    ("ZAI_API_KEY", "Z.AI"),
+    ("NVIDIA_API_KEY", "NVIDIA NIM"),
 ];
 
 pub fn dir() -> PathBuf {

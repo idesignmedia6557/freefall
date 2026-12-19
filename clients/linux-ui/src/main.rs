@@ -7,6 +7,7 @@
 //! synthetic voice instead of this computer's screen and microphone.
 
 mod brain;
+mod claude;
 mod draw;
 mod engine;
 mod models;

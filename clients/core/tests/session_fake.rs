@@ -72,6 +72,11 @@ fn session(mode: Mode, private: bool) -> (Client<MemTransport>, Brain, FakeHandl
     c.start(Duration::from_secs(1)).unwrap();
     let create = brain.expect("session.create");
     assert_eq!(create["mode"], json!(mode.as_str()));
+    // Accessibility answers come only from a bound app: offered only then,
+    // so a Live lookup on the full screen goes straight to the frame.
+    let caps = create["capabilities"].as_array().cloned().unwrap_or_default();
+    assert_eq!(caps.contains(&json!("ax.query")), private, "{caps:?}");
+    assert_eq!(caps.contains(&json!("ax.elements")), private, "{caps:?}");
     (c, brain, handles)
 }
 

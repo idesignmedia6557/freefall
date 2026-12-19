@@ -126,3 +126,21 @@ def test_drag_rejects_ungrounded_destination_coordinates():
             await s.live_stop()
 
     asyncio.run(run())
+
+
+def test_scroll_with_only_a_direction_scrolls_the_middle_of_the_screen():
+    async def run():
+        s = _session()
+        await s.live_start()
+        try:
+            a = s.live
+            assert await a._resolve_line("scroll down") == ("scroll 640 415 0 600", None)
+            assert await a._resolve_line("Scroll up 300") == ("scroll 640 415 0 -300", None)
+            assert await a._resolve_line("scroll right") == ("scroll 640 415 600 0", None)
+            # A target still goes through the resolver, and numbers stay as given.
+            resolved, err = await a._resolve_line('scroll @"Search button" 0 400')
+            assert err is None and resolved == "scroll 1200 568 0 400", resolved
+        finally:
+            await s.live_stop()
+
+    asyncio.run(run())

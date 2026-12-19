@@ -153,6 +153,7 @@ def _key_vendor(spec: str) -> str | None:
         "realtime": "openai",
         "qwen": "dashscope",
         "qwen-omni": "dashscope",
+        "nim": "nvidia",
     }.get(vendor, vendor)
 
 
@@ -384,6 +385,8 @@ KEY_ENV_FOR = {
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "vercel": "AI_GATEWAY_API_KEY",
+    "zai": "ZAI_API_KEY",
+    "nvidia": "NVIDIA_API_KEY",
 }
 
 # Freefall.app: provider names in Settings -> brain vendor. Keys live in the
@@ -797,6 +800,8 @@ def cmd_doctor(args) -> int:
         "openrouter",
         "deepseek",
         "vercel",
+        "zai",
+        "nvidia",
         "openai-compatible",
         "typesafe",
         "deepgram",

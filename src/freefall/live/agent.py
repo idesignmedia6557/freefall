@@ -33,14 +33,17 @@ from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
-LIVE_PROMPT = f"""You are Freefall, a voice and screen assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
+_COMPUTER = {"win32": "Windows PC", "darwin": "Mac"}.get(sys.platform, "Linux PC")
+_MOD = "cmd" if sys.platform == "darwin" else "ctrl"
 
-Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
+LIVE_PROMPT = f"""You are Freefall, a voice and screen assistant on the user's {_COMPUTER}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
+
+Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Freefall's own small window (its "Ask Freefall" box, Live switch and chat) is you: never click or type in it. Keep spoken replies to a few words and never read out coordinates.
 
 Tools:
 - act(lines): run Freefall command lines in order, one per item:
-    click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
-    type "text"        press enter         press {"ctrl" if sys.platform == "win32" else "cmd"}+a       wait 300
+    click @"target"    double @"target"    move @"target"    scroll down    scroll @"target" 0 400
+    type "text"        press enter         press {_MOD}+a       wait 300
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
@@ -119,6 +122,9 @@ TOOLS = [
     ),
 ]
 
+# `scroll down` / `scroll up 400`: a direction and pixels, no point.
+_SCROLL_WAY = re.compile(r"\s*scroll\s+(up|down|left|right)(?:\s+(\d{1,5}))?\s*$", re.IGNORECASE)
+SCROLL_WAY_PX = 600
 _VERB = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?([A-Za-z_]+)\b")
 REF = re.compile(r'(?:(?<=^)|(?<=[\s(,]))@(?:"([^"]+)"|\'([^\']+)\'|(t\d+)\b)')
 # Lines whose @"target" / @tN become coordinates: pointer actions, and
@@ -623,6 +629,17 @@ class LiveAgent:
 
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
+        if m := _SCROLL_WAY.match(line):
+            # "scroll down": live models say it before the grammar's
+            # `scroll X Y DX DY`; scroll where the screen's middle is
+            # instead of refusing it (a retry with a target costs seconds).
+            frame = self.s.ring.newest()
+            if frame is not None:
+                n = min(int(m.group(2) or SCROLL_WAY_PX), 5000)
+                dx, dy = {"up": (0, -n), "down": (0, n), "left": (-n, 0), "right": (n, 0)}[m.group(1).lower()]
+                mid = Found(frame.width // 2, frame.height // 2, "the middle of the screen", "screen", 0.0)
+                self._ref(mid)  # a point Freefall chose, not one the model made up
+                line = f"scroll {mid.x} {mid.y} {dx} {dy}"
         m_verb = _VERB.match(line)
         verb = VERB_ALIASES.get(m_verb.group(1).lower(), m_verb.group(1).lower()) if m_verb else ""
         resolved = line

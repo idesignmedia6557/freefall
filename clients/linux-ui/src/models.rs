@@ -16,7 +16,7 @@ pub struct Provider {
     pub get_key_label: &'static str,
 }
 
-pub const PROVIDERS: [Provider; 4] = [
+pub const PROVIDERS: [Provider; 6] = [
     Provider {
         key: "GEMINI_API_KEY",
         prefix: "gemini",
@@ -43,6 +43,20 @@ pub const PROVIDERS: [Provider; 4] = [
         prefix: "openrouter",
         name: "OpenRouter",
         get_key: "https://openrouter.ai/keys",
+        get_key_label: "Get a key",
+    },
+    Provider {
+        key: "ZAI_API_KEY",
+        prefix: "zai",
+        name: "Z.AI (GLM)",
+        get_key: "https://z.ai/manage-apikey/apikey-list",
+        get_key_label: "Get a key",
+    },
+    Provider {
+        key: "NVIDIA_API_KEY",
+        prefix: "nvidia",
+        name: "NVIDIA NIM",
+        get_key: "https://build.nvidia.com/settings/api-keys",
         get_key_label: "Get a key",
     },
 ];
@@ -86,6 +100,14 @@ pub fn fetch(prefix: &str, key: &str, what: Use) -> Result<Vec<Model>, String> {
         ),
         "openrouter" => (
             "https://openrouter.ai/api/v1/models",
+            vec![format!("Authorization: Bearer {key}")],
+        ),
+        "zai" => (
+            "https://api.z.ai/api/paas/v4/models",
+            vec![format!("Authorization: Bearer {key}")],
+        ),
+        "nvidia" => (
+            "https://integrate.api.nvidia.com/v1/models",
             vec![format!("Authorization: Bearer {key}")],
         ),
         other => return Err(format!("no model list for {other}")),
@@ -229,6 +251,19 @@ pub fn parse(prefix: &str, json: &Value, what: Use) -> Vec<Model> {
                     label: format!("{label} ({id})"),
                 }
             }
+            // Neither list says which models read images: GLM-V names end
+            // their version with "v" (glm-4.6v, glm-4.5v-flash); NVIDIA's
+            // vision models name it (vl, vision, omni) or are known to.
+            "zai" | "nvidia" => {
+                let Some(id) = str_of(m, "id") else { continue };
+                if !reads_images(prefix, id) {
+                    continue;
+                }
+                Model {
+                    id: id.into(),
+                    label: id.into(),
+                }
+            }
             _ => continue,
         };
         if what == Use::Live && prefix != "gemini" {
@@ -237,6 +272,35 @@ pub fn parse(prefix: &str, json: &Value, what: Use) -> Vec<Model> {
         out.push(model);
     }
     out
+}
+
+/// Whether a Z.AI or NVIDIA model id names a model that reads screenshots.
+fn reads_images(prefix: &str, id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    let name = id.rsplit('/').next().unwrap_or(&id);
+    if prefix == "zai" {
+        // glm-4.6v, glm-4.5v, glm-4.6v-flash
+        return name.split('-').any(|p| {
+            p.len() > 1 && p.ends_with('v') && p[..p.len() - 1].chars().all(|c| c.is_ascii_digit() || c == '.')
+        });
+    }
+    let not_chat = [
+        "embed", "retriev", "rerank", "reward", "guard", "safety", "pii", "parse", "ocr",
+    ];
+    if not_chat.iter().any(|w| name.contains(w)) {
+        return false;
+    }
+    let vision = [
+        "-vl",
+        "vl-",
+        "vision",
+        "omni",
+        "multimodal",
+        "gemma-3",
+        "llama-4",
+        "kimi",
+    ];
+    vision.iter().any(|w| name.contains(w)) || name.ends_with("vl")
 }
 
 #[cfg(test)]
@@ -285,6 +349,27 @@ mod tests {
             .map(|m| m.id)
             .collect();
         assert_eq!(ids, ["anthropic/claude-haiku-5.5"]);
+
+        let zai =
+            json!({"data": [{"id": "glm-4.6"}, {"id": "glm-4.6v"}, {"id": "glm-4.5v-flash"}, {"id": "glm-4-32b"}]});
+        let ids: Vec<String> = parse("zai", &zai, Use::Typed).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["glm-4.6v", "glm-4.5v-flash"]);
+
+        let nvidia = json!({"data": [
+            {"id": "nvidia/nemotron-3.5-super-vl-120b-a12b"}, {"id": "google/gemma-3-12b-it"},
+            {"id": "nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1"}, {"id": "bigcode/starcoder2-15b"},
+            {"id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"}, {"id": "fastino/gliner2-pii"}
+        ]});
+        let ids: Vec<String> = parse("nvidia", &nvidia, Use::Typed).into_iter().map(|m| m.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                "google/gemma-3-12b-it",
+                "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+            ]
+        );
+        assert!(parse("nvidia", &nvidia, Use::Live).is_empty(), "Live is Gemini only");
     }
 
     /// With the keys saved in Settings: `cargo test -- --ignored lists_with_saved`.
