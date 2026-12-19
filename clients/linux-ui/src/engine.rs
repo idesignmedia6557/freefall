@@ -30,6 +30,8 @@ pub enum Msg {
     Confirm(String),
     /// The confirmation went unanswered or the run stopped: hide it.
     ConfirmGone,
+    /// A step the brain asked about ran without asking (Settings: allow all).
+    Allowed(String),
     Finished(Result<(), String>),
     /// The brain started (or could not).
     Brain(Result<crate::brain::Brain, String>),
@@ -95,8 +97,9 @@ pub fn start(job: Job, s: &crate::settings::Settings, target: Target, tx: Sender
         args.push("--fake".into());
     }
     let worker_stop = stop.clone();
+    let allow_all = s.allow_all;
     std::thread::spawn(move || {
-        let result = run(&args, drive, target, tx.clone(), answers, worker_stop);
+        let result = run(&args, drive, allow_all, target, tx.clone(), answers, worker_stop);
         let _ = tx.send(Msg::Finished(result));
     });
     Run { stop, answer }
@@ -105,6 +108,7 @@ pub fn start(job: Job, s: &crate::settings::Settings, target: Target, tx: Sender
 fn run(
     args: &[String],
     drive: bool,
+    allow_all: bool,
     target: Target,
     tx: Sender<Msg>,
     answers: Receiver<bool>,
@@ -127,10 +131,14 @@ fn run(
             .ok()
             .map(|yes| if yes { "y" } else { "n" }.to_string())
     });
-    let confirm: Box<dyn ConfirmAsk> = Box::new(BubbleConfirm {
-        tx: tx.clone(),
-        answers,
-    });
+    let confirm: Box<dyn ConfirmAsk> = if allow_all {
+        Box::new(AllowAll { tx: tx.clone() })
+    } else {
+        Box::new(BubbleConfirm {
+            tx: tx.clone(),
+            answers,
+        })
+    };
     let level_tx = tx.clone();
     let gate = Gate::new(consent::default_path(), false, ask).sharing(freefall_linux::disclosure(&a));
     let mut sink = UiSink { tx, stop: stop.clone() };
@@ -184,6 +192,22 @@ impl ConfirmAsk for BubbleConfirm {
     fn withdraw(&mut self) {
         let _ = self.tx.send(Msg::ConfirmGone);
     }
+}
+
+/// Settings > "Don't ask before steps": every step the brain asks about
+/// runs, and the chat says which. Stop still ends the run at once.
+struct AllowAll {
+    tx: Sender<Msg>,
+}
+
+impl ConfirmAsk for AllowAll {
+    fn ask(&mut self, summary: &str) {
+        let _ = self.tx.send(Msg::Allowed(summary.to_string()));
+    }
+    fn answer(&mut self) -> Option<bool> {
+        Some(true)
+    }
+    fn withdraw(&mut self) {}
 }
 
 /// A stop monitor fed by the bubble's Stop button.

@@ -17,6 +17,9 @@ pub struct Settings {
     pub mode: String,
     /// The user allowed keyboard and mouse control (drive mode) in Settings.
     pub drive_allowed: bool,
+    /// Steps the brain asks about first (typing that presses Return, a
+    /// send) run without the "Allow this step?" question.
+    pub allow_all: bool,
     /// The Gemini Live model (`gemini-live-1`); empty: the brain's default.
     pub live_model: String,
     /// The app Background mode works in, for example `firefox`.
@@ -34,6 +37,7 @@ impl Default for Settings {
         Settings {
             mode: "dry-run".into(),
             drive_allowed: false,
+            allow_all: false,
             live_model: String::new(),
             app: String::new(),
             planner: String::new(),
