@@ -959,6 +959,10 @@ impl App {
                     "msg-note",
                     Align::Start,
                 );
+                let chosen = self.m.borrow().settings.live_model.trim().to_string();
+                if let Some(note) = live_fallback_note(&chosen, &provider) {
+                    self.chat_add(&note, "msg-note", Align::Start);
+                }
             }
             RunEvent::Heard { text, done } => {
                 self.say(&text, true);
@@ -1174,5 +1178,35 @@ mod tests {
         assert_eq!(done_summary("done"), None);
         assert_eq!(done_summary("donezo x"), None);
         assert_eq!(done_summary("scroll 1 2 3 4"), None);
+    }
+}
+
+/// When Live runs another model than the one chosen in Settings (the brain
+/// falls back when Google refuses it, often for quota): say so.
+fn live_fallback_note(chosen: &str, provider: &str) -> Option<String> {
+    let chosen = if chosen.is_empty() { "gemini-live-1" } else { chosen };
+    let running = provider.rsplit(':').next().unwrap_or(provider);
+    (running != chosen).then(|| {
+        format!(
+            "{chosen} did not connect, so Live uses {running}. Google often refuses a model when your key's \
+             quota for it is used up; Brain log has Google's reason."
+        )
+    })
+}
+
+#[cfg(test)]
+mod live_note_tests {
+    #[test]
+    fn a_fallback_is_named_and_the_chosen_model_is_not() {
+        assert_eq!(super::live_fallback_note("", "gemini-live:gemini-live-1"), None);
+        assert_eq!(
+            super::live_fallback_note("gemini-4-live", "gemini-live:gemini-4-live"),
+            None
+        );
+        let note = super::live_fallback_note("", "gemini-live:gemini-4-live").unwrap();
+        assert!(
+            note.starts_with("gemini-live-1 did not connect, so Live uses gemini-4-live."),
+            "{note}"
+        );
     }
 }

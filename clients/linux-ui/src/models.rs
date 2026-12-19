@@ -190,7 +190,7 @@ pub fn parse(prefix: &str, json: &Value, what: Use) -> Vec<Model> {
                     Use::Typed => {
                         methods.contains(&"generateContent") && !id.contains("embedding") && !id.contains("tts")
                     }
-                    Use::Live => methods.contains(&"bidiGenerateContent"),
+                    Use::Live => live_agent(id, &methods),
                 };
                 if !fits {
                     continue;
@@ -274,6 +274,17 @@ pub fn parse(prefix: &str, json: &Value, what: Use) -> Vec<Model> {
     out
 }
 
+/// Whether a Gemini model can run Live (hear, see and act). gemini-live-1
+/// and gemini-live-duplex-1 list no methods (they speak a newer protocol);
+/// transcription, translation and robotics models stream but cannot act.
+fn live_agent(id: &str, methods: &[&str]) -> bool {
+    let not_agents = ["transcribe", "translate", "robotics", "embedding", "tts"];
+    if not_agents.iter().any(|w| id.contains(w)) {
+        return false;
+    }
+    id.starts_with("gemini-live-") || methods.contains(&"bidiGenerateContent")
+}
+
 /// Whether a Z.AI or NVIDIA model id names a model that reads screenshots.
 fn reads_images(prefix: &str, id: &str) -> bool {
     let id = id.to_ascii_lowercase();
@@ -312,7 +323,10 @@ mod tests {
     fn each_list_keeps_the_models_that_fit() {
         let gemini = json!({"models": [
             {"name": "models/gemini-3.1-flash-lite", "displayName": "Gemini 3.1 Flash-Lite", "supportedGenerationMethods": ["generateContent"]},
-            {"name": "models/gemini-live-1", "displayName": "Gemini Live", "supportedGenerationMethods": ["bidiGenerateContent"]},
+            {"name": "models/gemini-live-1", "displayName": "Gemini Live", "supportedGenerationMethods": []},
+            {"name": "models/gemini-4-live", "displayName": "Gemini 4 Live", "supportedGenerationMethods": ["bidiGenerateContent"]},
+            {"name": "models/gemini-transcribe-live-1", "supportedGenerationMethods": ["bidiGenerateContent"]},
+            {"name": "models/gemini-4-live-translate", "supportedGenerationMethods": ["bidiGenerateContent"]},
             {"name": "models/text-embedding-5", "supportedGenerationMethods": ["embedContent"]}
         ]});
         let typed = parse("gemini", &gemini, Use::Typed);
@@ -322,7 +336,7 @@ mod tests {
         let live = parse("gemini", &gemini, Use::Live);
         assert_eq!(
             live.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            ["gemini-live-1"]
+            ["gemini-live-1", "gemini-4-live"]
         );
 
         let anthropic =
