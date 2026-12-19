@@ -39,9 +39,24 @@ headless binaries refuse it).
 ## Linux client
 
 ```
-freefall-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME|pid:N]
+freefall-linux [--brain URL] [--text TEXT | --live] [--mode dry-run|background|guide] [--private NAME|pid:N]
                [--max-width N]
 ```
+
+`--live` (preview, Linux only for now) turns on the brain's Live mode
+instead of sending one typed request: its realtime model (`live_provider`,
+Gemini Live by default, so the brain needs `GEMINI_API_KEY`) hears the
+microphone and watches the screen, and acts while you are still talking.
+The microphone is the default input, recorded by PipeWire's `pw-record`
+(PulseAudio's `parecord` where it is missing) as PCM16 24 kHz mono, and is
+opened only after the consent step, which names the Live model's company
+as "<company> (Live mode: your voice and screen)", so an earlier yes for the
+planner does not cover it. The terminal prints what you said, the model's
+replies and each action the moment it runs. Esc twice (on Wayland: the stop
+shortcut), Ctrl+C or `--seconds` (default 600 with `--live`) ends it. Run
+offline with `--fake --live` against a brain started with
+`FREEFALL_LIVE_PROVIDER=fake:fixture`: a synthetic voice (a tone burst every
+6 s) stands in for the microphone.
 
 Screenshots are scaled down by a whole factor to at most 1920 px wide.
 `--max-width N` (320 to 7680) sets another cap. A vision model on this

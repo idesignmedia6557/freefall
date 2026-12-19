@@ -406,6 +406,39 @@ pub struct Say {
     pub text: String,
 }
 
+/// `live.state`: Live mode turned on (with the model's name, the frame rate
+/// it wants and the audio rate it hears) or off (with `error` when it failed).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveState {
+    pub on: bool,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub fps: Option<f64>,
+    #[serde(default)]
+    pub audio_rate: Option<u32>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// `live.transcript`: what the user said, or the Live model's reply, as text.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveTranscript {
+    pub role: String,
+    pub text: String,
+    #[serde(default)]
+    pub r#final: Option<bool>,
+}
+
+/// `live.activity`: the user or the agent started or stopped talking.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LiveActivity {
+    pub who: String,
+    pub active: bool,
+    #[serde(default)]
+    pub interrupted: Option<bool>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ErrorEvent {
     pub code: String,
@@ -441,6 +474,9 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    LiveState(LiveState),
+    LiveTranscript(LiveTranscript),
+    LiveActivity(LiveActivity),
     Other(String),
 }
 
@@ -469,6 +505,9 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
+            ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
+            ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })
@@ -490,6 +529,24 @@ pub fn encode(kind: &str, session: Option<&str>, ts: f64, id: u64, data: &impl S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_live_events() {
+        let on = r#"{"type":"live.state","data":{"on":true,"provider":"gemini-live:m","fps":1.0,"audio_rate":24000}}"#;
+        match BrainEvent::parse(on).unwrap() {
+            BrainEvent::LiveState(s) => {
+                assert!(s.on && s.error.is_none());
+                assert_eq!((s.provider.as_deref(), s.audio_rate), (Some("gemini-live:m"), Some(24000)));
+            }
+            other => panic!("{other:?}"),
+        }
+        let off = r#"{"type":"live.state","data":{"on":false,"error":"no key"}}"#;
+        assert!(matches!(BrainEvent::parse(off).unwrap(), BrainEvent::LiveState(s) if !s.on && s.error.as_deref() == Some("no key")));
+        let said = r#"{"type":"live.transcript","data":{"role":"user","text":"open it","final":true}}"#;
+        assert!(matches!(BrainEvent::parse(said).unwrap(), BrainEvent::LiveTranscript(t) if t.r#final == Some(true)));
+        let act = r#"{"type":"live.activity","data":{"who":"agent","active":false,"interrupted":true}}"#;
+        assert!(matches!(BrainEvent::parse(act).unwrap(), BrainEvent::LiveActivity(a) if a.interrupted == Some(true)));
+    }
 
     #[test]
     fn modes_use_wire_names() {
