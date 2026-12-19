@@ -1520,7 +1520,7 @@ class Session:
                 await self.emit("live.state", on=False, provider=name, error=first_reason)
                 raise LiveStartError(first_reason) from None
         if n:
-            log(f"Live: {redact(spec)} did not connect; using {backend.name} (same company)")
+            log(f"Live: {redact(spec)} did not connect ({first_reason}); using {backend.name} (same company)")
         self.live = agent
         self.drop_audio()
         self.audio_overflow = False

@@ -124,7 +124,7 @@ impl Process {
             c.env("FREEFALL_PROVIDER", p);
         }
         if let Some(model) = live {
-            c.env("FREEFALL_LIVE_PROVIDER", format!("gemini-live:{model}"));
+            c.env("FREEFALL_LIVE_PROVIDER", live_spec(model));
         }
         // SAFETY: prctl is async-signal-safe; it only sets this child's
         // parent-death signal (it follows the keeper thread, which lives as
@@ -200,4 +200,27 @@ fn token() -> Result<String, String> {
         .and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|e| format!("no random source for the brain token: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The brain's spec for a Live model: the full-duplex models speak another
+/// protocol (`gemini-duplex:`), every other one the Gemini Live API.
+pub fn live_spec(model: &str) -> String {
+    if model.contains("duplex") {
+        format!("gemini-duplex:{model}")
+    } else {
+        format!("gemini-live:{model}")
+    }
+}
+
+#[cfg(test)]
+mod live_spec_tests {
+    #[test]
+    fn duplex_models_get_their_own_protocol() {
+        assert_eq!(super::live_spec("gemini-live-1"), "gemini-live:gemini-live-1");
+        assert_eq!(super::live_spec("gemini-4-live"), "gemini-live:gemini-4-live");
+        assert_eq!(
+            super::live_spec("gemini-live-duplex-1"),
+            "gemini-duplex:gemini-live-duplex-1"
+        );
+    }
 }
