@@ -713,4 +713,7 @@ def model_space(model: str) -> str:
     name = model.rsplit("/", 1)[-1]
     if re.match(r"(?:qwen3-vl|qwen3\.5|holo-?3(?:\.\d+)?)(?:$|[:-])", name):
         return NORM1000
+    # GLM-V (glm-4.5v, glm-4.6v-flash) points on a 0-1000 grid too.
+    if re.match(r"glm-\d+(?:\.\d+)?v(?:$|[:-])", name):
+        return NORM1000
     return NORM1000 if "gemini" in model else PIXELS

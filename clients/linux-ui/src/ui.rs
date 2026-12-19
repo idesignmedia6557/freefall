@@ -250,11 +250,17 @@ impl App {
         let footer = gtk::Box::new(Orientation::Horizontal, 4);
         let open_settings = button("Settings", "fflink");
         let log = button("Brain log", "fflink");
+        let claude = button("Ask Claude Code", "fflink");
+        claude.set_tooltip_text(Some(
+            "Open Claude Code in a terminal. It uses your Claude plan and works your screen through \
+             Freefall's tools. What you typed above becomes its first message.",
+        ));
         let spacer = gtk::Box::new(Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
         let quit = button("Quit", "fflink");
         footer.append(&open_settings);
         footer.append(&log);
+        footer.append(&claude);
         footer.append(&spacer);
         footer.append(&quit);
         panel.append(&footer);
@@ -368,6 +374,7 @@ impl App {
             input: RefCell::new(Vec::new()),
         });
         this.wire(&gear, &close, &allow, &deny, &clear, &open_settings, &log, &quit, &stop);
+        this.wire_claude(&claude);
         this.start_brain();
         this.w.win.present();
         this
@@ -623,6 +630,24 @@ impl App {
     pub fn toggle_panel(&self) {
         let open = !self.w.panel.is_visible();
         self.set_panel(open);
+    }
+
+    /// "Ask Claude Code": the text in the box goes along as its first message.
+    fn wire_claude(self: &Rc<Self>, claude: &gtk::Button) {
+        let me = Rc::downgrade(self);
+        claude.connect_clicked(move |_| {
+            let Some(a) = me.upgrade() else { return };
+            let text = a.w.entry.text().to_string();
+            match crate::claude::open(&text) {
+                Ok(()) => {
+                    a.w.entry.set_text("");
+                    a.set_status(Some(
+                        "Claude Code is opening in a terminal. Sign in there with /login once.",
+                    ));
+                }
+                Err(e) => a.set_status(Some(&e)),
+            }
+        });
     }
 
     pub fn set_panel(&self, open: bool) {

@@ -238,9 +238,13 @@ impl<T: Transport> Client<T> {
             CaptureScope::Private { name, .. } => Some(name.clone()),
             CaptureScope::FullScreen { .. } => None,
         };
-        let mut capabilities = vec![CAPABILITIES[0].to_string()];
+        // Accessibility answers come only from a bound target (see the
+        // ax.query handler): on the full screen they are always empty, and a
+        // brain that knows it can query them polls each Live lookup for
+        // nothing before it grounds the target on the frame.
+        let mut capabilities = Vec::new();
         if target_app.is_some() {
-            capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+            capabilities.extend(CAPABILITIES.iter().map(|c| c.to_string()));
         }
         // Opening apps is posted input: the modes that post input only.
         if self.b.input.can_open() && matches!(self.cfg.mode, Mode::Drive | Mode::Background) {
