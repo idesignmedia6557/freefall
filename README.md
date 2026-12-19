@@ -24,7 +24,7 @@ Freefall is a voice and screen agent for Mac, Windows and Linux (Windows and Lin
 
 ## Install
 
-Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or later on Apple silicon; Intel Macs are not supported ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/walidboulanouar/freefall/releases/latest).
+Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or later on Apple silicon; Intel Mac support is experimental and untested ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/walidboulanouar/freefall/releases/latest).
 
 <p>
   <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-macOS.dmg"><img src="https://img.shields.io/badge/Download-Freefall%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Freefall for macOS (DMG)"></a>
@@ -555,7 +555,7 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 
 **Windows or Linux?** Yes, in preview. Next to the Mac app, v0.3.0 ships a Windows installer (an MSI, not signed yet) and a Linux AppImage (X11 and Wayland), on the [releases page](https://github.com/walidboulanouar/freefall/releases/latest). On both, nothing is captured or sent before you agree to the services named. Both still need more testing on real machines, so expect rough edges and please report what you find.
 
-<a id="intel-mac"></a>**Intel Mac?** Not supported, and not tested; Freefall says so plainly instead of failing. `Freefall-macOS.dmg` is built for Apple silicon only. A source install (`make app`) stops at the `cryptography` package: since version 49 it ships no ready-made wheel for Intel Macs, so pip builds it, which needs a Rust toolchain and OpenSSL 3 (macOS only has LibreSSL). Freefall does not pin an older `cryptography` because those versions have known security advisories. To try anyway, at your own risk: install Rust with [rustup](https://rustup.rs) and OpenSSL 3 (for example Homebrew's `openssl@3` formula), then run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (the [cryptography install docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos) have the details). Other parts may still not work on an Intel Mac.
+<a id="intel-mac"></a>**Intel Mac?** Experimental and untested: no one has run Freefall on a real Intel Mac yet, so expect problems and please report them. `Freefall-macOS.dmg` is for Apple silicon. The release workflow also builds `Freefall-macOS-intel.dmg` on an Intel runner, and the one-line installer picks it on an Intel Mac once a release has it; until then use a source install. That install (`make app`) builds the `cryptography` package itself, because since version 49 it ships no ready-made wheel for Intel Macs, and that needs a Rust toolchain and OpenSSL 3 (macOS only has LibreSSL). `make app` checks for both first and says what is missing. Freefall does not pin an older `cryptography` because those versions have known security advisories. Install Rust with [rustup](https://rustup.rs) and OpenSSL 3 (`brew install openssl@3`), then run `make app` (the [cryptography install docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos) have the details). On-device speech is slower on Intel (see the table above). The Homebrew cask is still Apple silicon only.
 
 ## Roadmap
 

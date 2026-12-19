@@ -351,7 +351,7 @@ def test_versions():
             update.parse_version(bad)
     assert update.tag_version("v0.10.0") > update.tag_version("v0.9.9")
     assert update.platform_id("Darwin", "arm64") == "macos-arm64"
-    assert update.platform_id("Darwin", "x86_64") == "darwin-x86_64"
+    assert update.platform_id("Darwin", "x86_64") == "macos-x86_64"
 
 
 # --------------------------------------------------------------------- CLI

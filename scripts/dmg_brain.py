@@ -39,20 +39,56 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------- the pin
-# Bump deliberately: change all four together (the release's SHA256SUMS has
-# the checksum), then rebuild and run scripts/check_dmg.sh.
-RUNTIME = {
-    "python": "3.13.18",
-    "release": "20261124",
-    "asset": "cpython-3.13.18+20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
-    "sha256": "296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967",
+# One pinned runtime per Mac architecture (uname -m). Bump deliberately: change
+# every field of both entries together (the release's SHA256SUMS has the
+# checksums), then rebuild and run scripts/check_dmg.sh on each architecture.
+RUNTIMES = {
+    "arm64": {
+        "python": "3.13.18",
+        "release": "20261124",
+        "asset": "cpython-3.13.18+20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967",
+    },
+    # Intel Macs. Untested: no Intel Mac has built or run this DMG yet.
+    "x86_64": {
+        "python": "3.13.18",
+        "release": "20261124",
+        "asset": "cpython-3.13.18+20261124-x86_64-apple-darwin-install_only_stripped.tar.gz",
+        "sha256": "bb16e167ec9e38368118ce3e43ba2c7852fea2cdba16e1852555a8997747f78a",
+    },
 }
+
+
+def mac_arch(env: dict[str, str] | None = None) -> str:
+    """The Mac architecture this DMG is for: FREEFALL_DMG_ARCH (build_dmg.sh
+    sets it from uname -m), else this Mac's, else arm64 (other hosts, tests)."""
+    import platform
+
+    env = os.environ if env is None else env
+    arch = env.get("FREEFALL_DMG_ARCH", "").strip()
+    if not arch:
+        arch = "x86_64" if sys.platform == "darwin" and platform.machine() == "x86_64" else "arm64"
+    if arch not in RUNTIMES:
+        raise SystemExit(f"error: no pinned runtime for Mac architecture {arch!r} (have: {', '.join(RUNTIMES)})")
+    return arch
+
+
+MAC_ARCH = mac_arch()
+RUNTIME = RUNTIMES[MAC_ARCH]
 RUNTIME_URL = (
     "https://github.com/astral-sh/python-build-standalone/releases/download/"
     f"{RUNTIME['release']}/{RUNTIME['asset'].replace('+', '%2B')}"
 )
 
-LOCK = ROOT / "scripts" / "brain-lock.txt"  # every wheel the brain installs, by SHA-256
+# Every package the brain installs, by SHA-256. One lock serves both Mac
+# architectures: it holds the hash of every file of each pinned version (each
+# platform's wheels and the sdist), and pip picks the file for this Mac.
+LOCK = ROOT / "scripts" / "brain-lock.txt"
+# Pinned packages PyPI has no wheel for on that architecture: pip builds them
+# from their sdist, whose SHA-256 is in the lock too. cryptography 49+ ships
+# no Intel Mac wheel; building it needs Rust (cargo) and OpenSSL 3 (OPENSSL_DIR),
+# and links OpenSSL statically so the app needs no Homebrew at run time.
+SOURCE_BUILDS = {"arm64": (), "x86_64": ("cryptography",)}[MAC_ARCH]
 # The Windows MSI's brain (clients/windows/packaging/build-msi.ps1): base
 # dependencies only, for the python.org embeddable Python's minor version.
 WINDOWS_LOCK = ROOT / "scripts" / "brain-lock-windows.txt"
@@ -324,6 +360,34 @@ def check_report(report: dict, pins: dict[str, str], project: str = "freefall") 
 
 
 # ---------------------------------------------------------------- stage
+def source_build_env(env: dict[str, str], root: Path = ROOT) -> dict[str, str]:
+    """Settings for building SOURCE_BUILDS (cryptography) on an Intel Mac.
+
+    The sdist's own SHA-256 is checked by --require-hashes; the build tools pip
+    fetches into its isolated build environment (maturin, setuptools, cffi) are
+    not hash-checked. OpenSSL is linked statically (OPENSSL_STATIC=1) so the
+    shipped library never loads Homebrew's. The build root is remapped in
+    Rust and C debug paths so the leak check stays clean."""
+    missing = []
+    if not shutil.which("cargo", path=env.get("PATH")):
+        missing.append("Rust (cargo): install it with https://rustup.rs")
+    openssl = env.get("OPENSSL_DIR", "").strip()
+    if not openssl or not (Path(openssl) / "include" / "openssl").is_dir():
+        missing.append('OpenSSL 3 (OPENSSL_DIR): brew install openssl@3; export OPENSSL_DIR="$(brew --prefix openssl@3)"')
+    if missing:
+        raise SystemExit(
+            f"error: {', '.join(SOURCE_BUILDS)} has no {MAC_ARCH} wheel on PyPI, so it is built here, which needs:\n  "
+            + "\n  ".join(missing)
+        )
+    remap = f"{os.path.realpath(root)}=."
+    return {
+        "OPENSSL_STATIC": "1",
+        "MACOSX_DEPLOYMENT_TARGET": "14.0",
+        "RUSTFLAGS": (env.get("RUSTFLAGS", "") + f" --remap-path-prefix={remap} --remap-path-prefix={root}=.").strip(),
+        "CFLAGS": (env.get("CFLAGS", "") + f" -ffile-prefix-map={remap} -ffile-prefix-map={root}=.").strip(),
+    }
+
+
 def _safe_members(tar: tarfile.TarFile):
     for m in tar.getmembers():
         p = Path(m.name)
@@ -412,6 +476,12 @@ def stage(app: Path, cache: Path, root: Path = ROOT) -> Path:
     check_lock(parse_lock(LOCK.read_text(encoding="utf-8")), pins)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHON"))}
     env.update(PIP_CONFIG_FILE=os.devnull, PIP_NO_INPUT="1", TMPDIR=str(work))  # scratch stays in the build folder
+    source_flags: list[str] = []
+    if SOURCE_BUILDS:
+        env.update(source_build_env(env, root))
+        for name in SOURCE_BUILDS:
+            source_flags += ["--no-binary", name]
+        log(f"building from source (no {MAC_ARCH} wheel on PyPI): {', '.join(SOURCE_BUILDS)}")
     common = [
         "-I",
         "-m",
@@ -436,6 +506,8 @@ def stage(app: Path, cache: Path, root: Path = ROOT) -> Path:
             "--require-hashes",
             "--only-binary",
             ":all:",
+            # After --only-binary :all:, so these few names are built from source.
+            *source_flags,
             "--index-url",
             INDEX_URL,
             "--report",
